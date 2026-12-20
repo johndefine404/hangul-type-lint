@@ -6,6 +6,9 @@ import { chromium } from "playwright";
 import { score, sortFindings } from "./rules.js";
 
 const ANALYZE_SRC = readFileSync(fileURLToPath(new URL("./analyze.page.js", import.meta.url)), "utf8");
+const { version: VERSION } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+const MAX_PER_RULE = 50; // 항목마다 이만큼까지 따로 적는다
+const MAX_SHOTS_PER_RULE = 5;
 const LARGE_FONT = 300 * 1024;
 
 export const VIEWPORTS = {
@@ -27,13 +30,42 @@ function kb(n) {
   return n >= 1024 * 1024 ? (n / 1024 / 1024).toFixed(1) + "MB" : Math.round(n / 1024) + "KB";
 }
 
+// Playwright 용 크로미움이 없으면 설치된 크롬을 쓴다
+async function launch() {
+  try {
+    return await chromium.launch();
+  } catch (e) {
+    if (!/Executable doesn't exist/.test(e.message)) throw e;
+    try {
+      return await chromium.launch({ channel: "chrome" });
+    } catch {
+      throw new Error("브라우저가 없습니다. npx playwright install chromium 을 먼저 실행하세요");
+    }
+  }
+}
+
 async function settle(page) {
+  try { await page.waitForLoadState("load", { timeout: 20000 }); } catch { /* 광고·추적 요청이 끝나지 않는 페이지도 있다 */ }
   try { await page.waitForLoadState("networkidle", { timeout: 8000 }); } catch { /* 계속 요청하는 페이지도 있다 */ }
+  // 스크롤해야 나타나는 글과 늦게 받는 그림까지 나오도록 끝까지 한 번 내려갔다 온다
+  try {
+    await page.evaluate(async () => {
+      for (let y = 0, i = 0; y < document.documentElement.scrollHeight && i < 40; y += innerHeight * 0.8, i++) {
+        scrollTo({ top: y, behavior: "instant" });
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      scrollTo({ top: 0, behavior: "instant" });
+    });
+    await page.waitForTimeout(500);
+  } catch { /* 스크롤을 막은 페이지 */ }
   try { await page.evaluate("document.fonts.ready.then(() => true)"); } catch { /* 없음 */ }
   await page.waitForTimeout(300);
 }
 
 // Chrome 개발자 도구 프로토콜로 실제로 쓰인 글꼴을 확인한다 (한글이 기본 서체로 떨어졌는지)
+// 사람이 일부러 적는 한글 기기 서체. 스택에 있으면 빠뜨린 것이 아니라 고른 것으로 보고 낮음으로 낸다
+const KO_SYSTEM = /malgun gothic|맑은 고딕|apple sd gothic neo|applegothic|nanum|나눔|noto (sans|serif) (cjk )?kr|batang|바탕|gulim|굴림|dotum|돋움/i;
+
 async function confirmPairing(ctx, page, cands) {
   const out = [];
   let cdp;
@@ -54,7 +86,7 @@ async function confirmPairing(ctx, page, cands) {
       const custom = fonts.filter((f) => f.isCustomFont);
       const system = fonts.filter((f) => !f.isCustomFont);
       const sysGlyphs = system.reduce((a, f) => a + f.glyphCount, 0);
-      if (custom.length && sysGlyphs >= Math.max(5, c.hangulCount * 0.3) && !byStack.has(c.stack)) {
+      if ((custom.length || c.webFont) && sysGlyphs >= Math.max(5, c.hangulCount * 0.3) && !byStack.has(c.stack)) {
         byStack.set(c.stack, { c, custom, system });
       }
     } catch { /* 요소가 사라졌으면 건너뛴다 */ }
@@ -64,10 +96,12 @@ async function confirmPairing(ctx, page, cands) {
     const used = [...custom.map((f) => `${f.familyName}(웹폰트) ${f.glyphCount}자`), ...system.map((f) => `${f.familyName}(기기 기본) ${f.glyphCount}자`)];
     out.push({
       rule: "font-pairing",
-      severity: "medium",
+      severity: KO_SYSTEM.test(c.stack) ? "low" : "medium",
       selector: c.selector,
       sample: c.sample,
-      why: `영문은 웹폰트로, 한글은 기기 기본 서체(${system[0].familyName})로 나와 한 문장 안에서 글자 모양이 섞입니다`,
+      why: custom.length
+        ? `영문은 웹폰트로, 한글은 기기 기본 서체(${system[0].familyName})로 나와 한 문장 안에서 글자 모양이 섞입니다`
+        : `지정한 웹폰트 ${first}에 한글이 없어 기기 기본 서체(${system[0].familyName})로 나옵니다`,
       fix: `font-family: "${first}", "Pretendard", "Apple SD Gothic Neo", sans-serif;`,
       detail: "실제로 쓰인 글꼴: " + used.join(", "),
       htl: c.htl,
@@ -107,9 +141,10 @@ async function screenshot(page, htl, file, mobile) {
 export async function check(target, { outDir, shots = true, log = () => {} } = {}) {
   const url = toUrl(target);
   if (outDir && shots) mkdirSync(join(outDir, "shots"), { recursive: true });
-  const browser = await chromium.launch();
+  const browser = await launch();
   const findings = [];
-  const seen = new Set();
+  const seen = new Map();
+  const shotsOf = {};
   const fonts = [];
   const meta = {};
   let shotNo = 0;
@@ -142,10 +177,11 @@ export async function check(target, { outDir, shots = true, log = () => {} } = {
           );
         });
       }
-      await page.goto(url, { waitUntil: "load", timeout: 45000 });
+      const opened = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 });
+      if (opened && opened.status() >= 400) throw new Error(`페이지를 열지 못했습니다 (HTTP ${opened.status()})`);
       await settle(page);
       await Promise.all(pending);
-      const res = await page.evaluate(analyzeExpr({ viewport: name }));
+      const res = await page.evaluate(analyzeExpr({ viewport: name, maxPerRule: MAX_PER_RULE }));
       meta[name] = res.meta;
       let found = res.findings;
       if (name === "mobile" && meta.pairingMethod === "cdp") found = found.filter((f) => f.rule !== "font-pairing");
@@ -176,10 +212,18 @@ export async function check(target, { outDir, shots = true, log = () => {} } = {
       }
       for (const f of found) {
         const key = f.rule + "|" + f.selector;
-        if (seen.has(key)) continue;
-        seen.add(key);
+        const same = seen.get(key);
+        if (same) {
+          // 같은 자리: 같은 화면이면 개수를, 다른 화면이면 화면 이름을 더한다
+          if (same.viewports.includes(name)) same.count = (same.count || 1) + (f.count || 1);
+          else same.viewports.push(name);
+          if (f.breaks) same.breaks = [...new Set([...same.breaks, ...f.breaks])];
+          continue;
+        }
+        seen.set(key, f);
         f.viewport = f.viewport || name;
-        if (shots && outDir && f.htl) {
+        f.viewports = [name];
+        if (shots && outDir && f.htl && (shotsOf[f.rule] = (shotsOf[f.rule] || 0) + 1) <= MAX_SHOTS_PER_RULE) {
           const file = `shots/${String(++shotNo).padStart(2, "0")}-${f.rule}.png`;
           try {
             if (await screenshot(page, f.htl, join(outDir, file), name === "mobile")) f.shot = file;
@@ -196,7 +240,7 @@ export async function check(target, { outDir, shots = true, log = () => {} } = {
   const sorted = sortFindings(findings);
   return {
     tool: "hangul-type-lint",
-    version: "0.1.0",
+    version: VERSION,
     url,
     checkedAt: new Date().toISOString(),
     score: score(sorted),

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>좋은 예시 2: 잘못 걸리기 쉬운 정상 화면</title>
+<style>
+  body { margin: 0; overflow-x: hidden; font-family: "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; line-height: 1.6; word-break: keep-all; }
+  main { padding: 0 16px; position: relative; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  .chips { width: 150px; }
+  .chip { display: inline-block; padding: 4px 10px; border: 1px solid #999; border-radius: 12px; }
+  .links { width: 110px; }
+  .links a { margin-right: 12px; }
+  .glow { position: absolute; left: 60%; top: 0; width: 900px; height: 200px; background: radial-gradient(#f3e9df, transparent); z-index: -1; }
+  .drawer { position: absolute; left: 100%; top: 0; width: 280px; }
+  .wave span { display: inline-block; }
+  .wave span:nth-child(even) { transform: translateY(18px); }
+  .marquee { overflow: hidden; }
+  .marquee div { width: 2400px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>잘못 걸리기 쉬운 화면</h1>
+  <p class="sr"><span>화면낭독기에만 들리는 숨김 안내 글입니다</span></p>
+  <div class="sr"><p>상자 안에 한 번 더 들어간 숨김 안내 글입니다</p></div>
+  <div class="chips"><span class="chip">꽃다발</span><span class="chip">화분</span><span class="chip">부케</span><span class="chip">꽃바구니</span></div>
+  <div class="links"><a>소개</a><a>예약</a><a>오시는길</a><a>문의</a></div>
+  <p class="wave"><span>꽃</span><span>집</span><span>소</span><span>식</span></p>
+  <div class="marquee"><div>옆으로 흐르는 공지 글은 일부러 화면보다 넓게 만듭니다</div></div>
+  <div class="glow"></div>
+  <nav class="drawer">화면 밖에 숨겨 둔 메뉴</nav>
+</main>
+</body>
+</html>

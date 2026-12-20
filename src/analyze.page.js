@@ -50,6 +50,26 @@
     return el.getClientRects().length > 0;
   }
 
+  // 화면낭독기용 숨김 글(1px 상자, clip-path)은 눈에 보이지 않으므로 검사하지 않는다
+  function srOnly(el) {
+    for (let p = el; p && p !== document.body; p = p.parentElement) {
+      const s = getComputedStyle(p);
+      if (/^inset\((50|100)%\)/.test(s.clipPath) || /^rect\((0|1)px,? (0|1)px,? (0|1)px,? (0|1)px\)/.test(s.clip)) return true;
+      if (s.overflowX !== "visible" && s.display !== "inline" && (p.clientWidth <= 1 || p.clientHeight <= 1)) return true;
+    }
+    return false;
+  }
+
+  // 버튼·칩처럼 따로 떨어져 보이는 인라인 조각을 찾는다. 조각 사이의 줄바꿈은 단어가 쪼개진 것이 아니다
+  function pieceOf(node, block) {
+    for (let e = node.parentElement; e && e !== block; e = e.parentElement) {
+      const s = getComputedStyle(e);
+      if (s.display.startsWith("inline-")) return e;
+      if (["paddingLeft", "paddingRight", "marginLeft", "marginRight"].some((p) => parseFloat(s[p]) > 0)) return e;
+    }
+    return null;
+  }
+
   function add(f, groupKey) {
     const key = f.rule + "|" + (groupKey || "");
     if (groupKey !== undefined) {
@@ -88,7 +108,7 @@
   }
   for (let n = tw.nextNode(); n && blocks.size < 600; n = tw.nextNode()) {
     const el = n.parentElement;
-    if (!el || !visible(el)) continue;
+    if (!el || !visible(el) || srOnly(el)) continue;
     const b = blockOf(el);
     if (!blocks.has(b)) blocks.set(b, []);
     blocks.get(b).push(n);
@@ -109,10 +129,10 @@
   // 2. 단어 중간 줄바꿈: 줄이 바뀌는 자리의 앞뒤 글자가 둘 다 한글이면 단어가 쪼개진 것이다
   let charBudget = 120000;
   for (const k of koBlocks) {
-    if (k.s.wordBreak === "keep-all") continue;
+    if (!k.s.writingMode.startsWith("horizontal")) continue;
     if (k.rect.height < k.lh * 1.5) continue; // 한 줄짜리는 볼 필요 없다
     const breaks = [];
-    let prevTop = null, prevChar = "", sawBreak = false;
+    let prevTop = null, prevLeft = 0, prevChar = "", sawBreak = false, prevNode = null, prevPiece = null;
     const walker = document.createTreeWalker(k.b, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
       acceptNode(n) {
         if (n.nodeType === 1) {
@@ -129,6 +149,11 @@
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       if (n.nodeType === 1) { sawBreak = true; continue; } // <br>
       const v = n.nodeValue;
+      const piece = pieceOf(n, k.b);
+      // 글자를 한 자씩 나눠 감싼 효과(글자 애니메이션)는 한 단어로 본다
+      if (prevNode && piece !== prevPiece && !(v.length === 1 && prevNode.nodeValue.length === 1)) sawBreak = true;
+      prevNode = n;
+      prevPiece = piece;
       const lim = Math.min(v.length, 800);
       for (let i = 0; i < lim && charBudget > 0; i++) {
         const ch = v[i];
@@ -138,7 +163,8 @@
         range.setEnd(n, i + 1);
         const r = range.getClientRects()[0];
         if (!r || r.width === 0) continue;
-        if (prevTop !== null && r.top > prevTop + r.height * 0.5) {
+        if (/hidden|clip/.test(k.s.overflowY) && r.top >= k.rect.bottom - 2) continue; // 줄 수 제한으로 가려진 줄
+        if (prevTop !== null && r.top > prevTop + r.height * 0.5 && r.left <= prevLeft + 1) {
           if (!sawBreak && HANGUL.test(prevChar) && HANGUL.test(ch)) {
             const before = v.slice(Math.max(0, i - 6), i).replace(/\s+/g, " ");
             const after = v.slice(i, i + 4).replace(/\s+/g, " ");
@@ -146,24 +172,54 @@
           }
         }
         prevTop = r.top;
+        prevLeft = r.left;
         prevChar = ch;
         sawBreak = false;
       }
     }
     if (breaks.length) {
+      k.broken = true;
+      const keepAll = k.s.wordBreak === "keep-all"; // 칸이 단어보다 좁아 overflow-wrap 이 쪼갠 경우
+      const longest = Math.max(...(k.text.match(/[가-힣]+/g) || [""]).map((w) => w.length));
       const heading = isHeading(k.b, k.fs);
       add({
         rule: "midword-break",
         severity: heading ? "high" : "medium",
         selector: selectorOf(k.b),
         sample: sample(k.shown),
-        why: heading
+        why: keepAll
+          ? "keep-all 이 있지만 칸이 단어보다 좁아 음절 중간에서 끊깁니다"
+          : heading
           ? "헤드라인 단어가 음절 중간에서 끊겨 바로 눈에 띕니다"
           : "단어가 음절 중간에서 끊겨 읽다가 걸립니다",
-        fix: "word-break: keep-all;",
+        fix: keepAll
+          ? "min-width: " + longest + "em; /* 가장 긴 낱말이 들어갈 폭. 자리가 없으면 글자 크기를 줄입니다 */"
+          : "word-break: keep-all;",
+        breaks,
         detail: "끊긴 자리 " + breaks.length + "곳 (예: " + breaks.slice(0, 2).join(", ") + ")",
         htl: mark(k.b),
       });
+    }
+  }
+
+  // 2-1. keep-all 누락: 지금은 안 끊겼지만 화면 폭이나 문구가 바뀌면 끊길 글 (한 건으로 묶는다)
+  if (viewport === "mobile") {
+    const miss = koBlocks.filter((k) => !k.broken && k.s.wordBreak !== "keep-all" && !/nowrap|^pre$/.test(k.s.whiteSpace)
+      && k.hangulCount >= 10 && /[가-힣]{2}/.test(k.text));
+    if (miss.length) {
+      const fromBody = getComputedStyle(document.body).wordBreak !== "keep-all";
+      const where = Array.from(new Set(miss.map((k) => selectorOf(k.b))));
+      add({
+        rule: "keep-all-missing",
+        severity: "low",
+        selector: fromBody ? "body" : where[0],
+        sample: sample(miss[0].shown),
+        why: "지금은 안 끊겼지만 화면 폭이나 문구가 바뀌면 단어 중간에서 끊깁니다",
+        fix: "word-break: keep-all;" + (fromBody ? " /* body 에 한 번 넣으면 전체에 적용됩니다 */" : ""),
+        detail: "keep-all 없는 글 " + miss.length + "곳 (" + where.slice(0, 5).join(", ") + (where.length > 5 ? " 등" : "") + ")",
+        htl: mark(miss[0].b),
+      });
+      findings[findings.length - 1].count = miss.length;
     }
   }
 
@@ -289,8 +345,14 @@
       }
     }
 
-    // 가로 넘침
+  }
+
+  // 가로 넘침 (두 화면 모두)
+  {
+    const screen = vw + "px 화면에서 ";
     const de = document.documentElement;
+    const rootX = getComputedStyle(de).overflowX === "visible" ? getComputedStyle(document.body).overflowX : getComputedStyle(de).overflowX;
+    const locked = rootX === "hidden" || rootX === "clip"; // 좌우로 밀리지는 않고 넘친 부분이 잘린다
     if (de.scrollWidth > de.clientWidth + 1) {
       const all = document.body.querySelectorAll("*");
       const over = [];
@@ -305,6 +367,12 @@
         const r = el.getBoundingClientRect();
         return r.width > 0 && (r.right > vw + 1 || r.left < -1);
       };
+      const cutsHangul = (el) => koBlocks.some((k) => el.contains(k.b) && k.nodes.some((n) => {
+        if (el !== k.b && clipped(k.b)) return false;
+        const r = document.createRange();
+        r.selectNodeContents(n);
+        return Array.from(r.getClientRects()).some((c) => c.width > 2 && ((c.left < vw - 2 && c.right > vw + 2) || (c.left < -2 && c.right > 2)));
+      }));
       for (const el of all) {
         if (SKIP.has(el.tagName.toUpperCase()) && el.tagName !== "IFRAME") continue;
         if (!isOver(el)) continue;
@@ -312,6 +380,8 @@
         if (s.position === "fixed" || !visible(el)) continue;
         if (el.parentElement && el.parentElement !== document.body && isOver(el.parentElement)) continue;
         if (clipped(el)) continue;
+        // 넘친 부분이 숨겨지는 페이지에서는 장식과 화면 밖 메뉴를 빼고, 한글이 실제로 잘린 요소만 남긴다
+        if (locked && !cutsHangul(el)) continue;
         over.push(el);
         if (over.length >= 5) break;
       }
@@ -330,19 +400,19 @@
           severity: "high",
           selector: selectorOf(el),
           sample: sample(el.textContent, 40),
-          why: "390px 화면에서 옆으로 " + Math.round(Math.max(r.right - vw, -r.left)) + "px 넘쳐 페이지가 좌우로 흔들립니다",
+          why: screen + "옆으로 " + Math.round(Math.max(r.right - vw, -r.left)) + (locked ? "px 넘친 한글이 잘려 보이지 않습니다" : "px 넘쳐 페이지가 좌우로 흔들립니다"),
           fix,
           detail: "요소 폭 " + Math.round(r.width) + "px, 화면 폭 " + vw + "px",
           htl: mark(el),
         });
       }
-      if (!over.length) {
+      if (!over.length && !locked) {
         add({
           rule: "overflow-x",
           severity: "high",
           selector: "html",
           sample: "",
-          why: "390px 화면에서 페이지가 옆으로 " + (de.scrollWidth - de.clientWidth) + "px 넘칩니다",
+          why: screen + "페이지가 옆으로 " + (de.scrollWidth - de.clientWidth) + "px 넘칩니다",
           fix: "overflow-x: clip; /* 넘치는 요소를 찾아 폭을 줄이는 것이 먼저 */",
           detail: "넘치는 요소를 특정하지 못했습니다",
           htl: null,
@@ -406,8 +476,9 @@
     const stack = k.s.fontFamily.split(",").map((x) => x.trim().replace(/^["']|["']$/g, ""));
     const key = stack.join(",");
     const id = mark(k.b);
+    const webFont = faces.some((f) => f.family.toLowerCase() === (stack[0] || "").toLowerCase() && f.status !== "error");
     if (pairCands.filter((p) => p.stack === key).length < 3 && pairCands.length < 40) {
-      pairCands.push({ htl: id, stack: key, hangulCount: k.hangulCount, selector: selectorOf(k.b), sample: sample(k.shown) });
+      pairCands.push({ htl: id, stack: key, webFont, hangulCount: k.hangulCount, selector: selectorOf(k.b), sample: sample(k.shown) });
     }
     if (seenStack.has(key)) continue;
     seenStack.add(key);

@@ -83,7 +83,7 @@ export async function runCheck(browserBinding: unknown, url: string) {
   }
   const sorted = sortFindings(findings);
   return {
-    report: { tool: "hangul-type-lint", version: "0.1.0", url, checkedAt: new Date().toISOString(), score: score(sorted), findings: sorted },
+    report: { tool: "hangul-type-lint", version: "0.2.0", url, checkedAt: new Date().toISOString(), score: score(sorted), findings: sorted },
     shots,
   };
 }

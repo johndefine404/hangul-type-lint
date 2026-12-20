@@ -10,29 +10,30 @@
 
 - 데스크톱 1280px와 휴대폰 390px 두 화면으로 실제 페이지를 열어 봅니다
 - 문제마다 위치(선택자), 해당 글, 왜 문제인지 한 줄, 고치는 CSS 한 줄, 위치를 표시한 화면 캡처를 남깁니다
-- 심각한 문제가 있으면 종료 코드 1을 내므로 배포 전 자동 검사(CI)에 넣을 수 있습니다
+- 보통 이상의 문제가 있으면 종료 코드 1을 내므로 배포 전 자동 검사(CI)에 넣을 수 있습니다
 - 오픈소스(MIT)라 누구나 무료로 쓰고 고칠 수 있습니다
 
-상태: v0.1. 명령줄은 시험을 마쳤고, 무료 웹판은 https://type.define404.com 에서 실제 검사(Browser Rendering)로 돌아갑니다. 아래 "시험한 범위"를 봐 주세요.
+상태: v0.2. 명령줄은 시험을 마쳤고, 무료 웹판은 https://type.define404.com 에서 실제 검사(Browser Rendering)로 돌아갑니다. 아래 "시험한 범위"를 봐 주세요.
 
 ## 무엇을 찾나
 
 | 항목 | 단계 | 판단 기준 | 고치는 줄 (예) |
 |---|---|---|---|
-| 단어 중간 줄바꿈 | 헤드라인 심각, 본문 보통 | `word-break: keep-all`이 없고, 줄이 바뀌는 자리의 앞뒤 글자가 둘 다 한글 | `word-break: keep-all;` |
+| 단어 중간 줄바꿈 | 헤드라인 심각, 본문 보통 | 화면에 그려진 줄이 바뀌는 자리의 앞뒤 글자가 둘 다 한글. 끊긴 자리를 `대\|통령`처럼 적음 | `word-break: keep-all;` |
+| keep-all 누락 | 낮음 | 지금은 안 끊겼지만 `word-break: keep-all`이 없는 한글 10자 이상 글. 한 건으로 묶음 | `word-break: keep-all;` |
 | 헤드라인 강제 줄바꿈 | 보통 | h1~h3, 28px 이상 글자 안의 `<br>` (앞뒤에 글이 있을 때) | `max-width: 18em;` |
 | 한글 폰트 로딩 중 글자 숨김 | 보통 | 한글 웹폰트의 `font-display`가 없거나(auto) block | `font-display: swap;` |
 | 한글 폰트 불러오기 실패 | 보통 | `@font-face` 파일을 받지 못함 | 경로 수정 |
 | 큰 한글 폰트 파일 | 보통 | 300KB가 넘는 폰트 파일. 파일 이름과 크기를 적음 | 글자 범위로 나눈 서브셋 파일 |
-| 한글·영문 서체 짝 불일치 | 보통 | 영문은 웹폰트, 한글은 기기 기본 서체로 그려짐 (Chrome 개발자 도구 프로토콜로 실제 쓰인 글꼴 확인) | `font-family: "Inter", "Pretendard", sans-serif;` |
+| 한글·영문 서체 짝 불일치 | 보통 | 지정한 웹폰트에 한글이 없어 한글이 기기 기본 서체로 그려짐 (Chrome 개발자 도구 프로토콜로 실제 쓰인 글꼴 확인) | `font-family: "Inter", "Pretendard", sans-serif;` |
 | 너무 긴 줄 | 낮음 | 데스크톱에서 한 줄 평균 45자 초과 | `max-width: 38em;` |
 | 너무 좁은 자간 | 낮음 | 20px 이하 본문 자간이 -0.03em보다 좁음 | `letter-spacing: -0.01em;` |
 | 작은 본문 글자 | 보통 | 휴대폰에서 한글 20자 이상 글이 14px 미만 | `font-size: 15px;` |
 | 휴대폰 화면 설정 없음 | 심각 | `<meta name="viewport">` 없음 | viewport 태그 추가 |
-| 390px 가로 넘침 | 심각 | 휴대폰 폭에서 화면 밖으로 나가는 요소 | 원인에 따라 `min-width: 0;`, `max-width: 100%;`, `white-space: normal;` 등 |
+| 가로 넘침 | 심각 | 390px와 1280px에서 화면 밖으로 나가는 요소. 넘침을 숨긴 페이지는 한글이 잘린 곳만 | 원인에 따라 `min-width: 0;`, `max-width: 100%;`, `white-space: normal;` 등 |
 | 잘린 한글 | 보통 | 말줄임표, 줄 수 제한, nowrap 숨김으로 한글 문장이 잘림 | `white-space: normal; text-overflow: clip;` |
 
-점수는 100점에서 심각 15점, 보통 6점, 낮음 2점씩 뺍니다. 같은 문제가 여러 곳이면 한 줄로 묶고 개수를 적습니다.
+점수는 100점에서 심각 15점, 보통 6점, 낮음 2점씩 뺍니다. 같은 항목은 5건까지만 뺍니다. 위치가 같은 문제는 한 줄로 묶고 개수를 적습니다.
 
 ## 명령줄
 
@@ -43,9 +44,10 @@ git clone https://github.com/johndefine404/hangul-type-lint.git
 cd hangul-type-lint
 npm install
 npx playwright install chromium        # 처음 한 번
-npm test                               # 시험용 두 페이지로 확인
+npm test                               # 시험용 네 페이지로 확인
 node bin/hangul-type-lint.mjs check https://example.com
-node bin/hangul-type-lint.mjs check ./dist/index.html --fail-on medium
+node bin/hangul-type-lint.mjs check ./dist/index.html --json
+node bin/hangul-type-lint.mjs check http://localhost:3000 --fail-on high
 ```
 
 npm에 올린 뒤에는 `npx hangul-type-lint check <주소>`로 씁니다 (아직 올리지 않았습니다).
@@ -53,17 +55,37 @@ npm에 올린 뒤에는 `npx hangul-type-lint check <주소>`로 씁니다 (아�
 | 옵션 | 내용 |
 |---|---|
 | `--out <폴더>` | 리포트 저장 폴더. 기본 `./htl-report` (report.html, report.json, shots/) |
-| `--json` | 결과를 JSON으로만 출력 |
+| `--json` | 결과를 JSON으로만 출력. `--out`을 같이 쓸 때만 파일도 저장 |
 | `--no-shots` | 화면 캡처를 만들지 않음 |
-| `--fail-on <단계>` | 이 단계 이상이 하나라도 있으면 종료 코드 1. `high`(기본), `medium`, `none` |
+| `--fail-on <단계>` | 이 단계 이상이 하나라도 있으면 종료 코드 1. `low`, `medium`(기본), `high`, `none` |
 
-종료 코드: 0 통과, 1 기준 이상 문제 발견, 2 실행 오류.
+종료 코드: 0 기준 이상 문제 없음(낮음은 보여 주기만 합니다), 1 기준 이상 문제 발견, 2 검사 못 함(주소 오류, HTTP 오류, 브라우저 없음, 한글이 없는 화면).
 
-배포 전 검사 예 (GitHub Actions):
+JSON의 문제 한 건은 이렇게 생겼습니다.
+
+```json
+{
+  "rule": "midword-break",
+  "severity": "high",
+  "selector": "div.visual_desc > a > strong.title",
+  "sample": "한미 정상, 조선협력 의지 재확인…이 대통령 \"핵잠·원자력 협의 가속\" 당부",
+  "breaks": ["확인…이 대|통령 \""],
+  "fix": "word-break: keep-all;",
+  "viewports": ["desktop", "mobile"]
+}
+```
+
+## 코딩 에이전트와 같이 쓰기
+
+[skills/hangul-type-lint/SKILL.md](skills/hangul-type-lint/SKILL.md) 한 장에 언제 검사하고 어떤 순서로 고치는지 적었습니다. `skills/hangul-type-lint` 폴더를 쓰는 에이전트의 스킬 폴더에 복사하면, 한국어 화면을 고친 뒤 스스로 검사하고 고칩니다.
+
+## 배포 전 자동 검사
+
+GitHub Actions 예:
 
 ```yaml
 - run: npx playwright install --with-deps chromium
-- run: node bin/hangul-type-lint.mjs check ./dist/index.html
+- run: node bin/hangul-type-lint.mjs check ./dist/index.html --fail-on high
 ```
 
 알아 둘 점:
@@ -71,6 +93,8 @@ npm에 올린 뒤에는 `npx hangul-type-lint check <주소>`로 씁니다 (아�
 - 검사하는 컴퓨터에 한글 폰트가 설치돼 있으면 처음 온 손님이 받는 폰트 크기를 잴 수 없어서, 외부 스타일시트의 `local()` 지정을 빼고 엽니다. `<style>` 태그 안의 `local()`은 그대로 둡니다
 - 한글·영문 서체 짝은 검사하는 기기의 기본 서체 기준입니다. 맥과 윈도·안드로이드에서 한글 기본 서체가 다릅니다
 - 단어 중간 줄바꿈은 글자 위치를 하나씩 재서 판단하므로 아주 긴 페이지는 앞부분 일부(약 12만 자)만 봅니다
+- 주소 하나만 봅니다. 메뉴를 열거나 로그인한 뒤의 화면은 보지 않습니다
+- 버튼이나 칩처럼 여백으로 떨어진 조각 사이의 줄바꿈과 화면낭독기용 숨김 글은 문제로 세지 않습니다
 
 ## 무료 웹판 (Cloudflare)
 
@@ -164,9 +188,9 @@ Browser Rendering의 무료 한도와 플랜 조건은 아직 확인하지 않�
 
 | 부분 | 상태 |
 |---|---|
-| 명령줄: 나쁜 예시 `fixtures/bad.html` | 11개 발견, 종료 코드 1 (`npm test`) |
-| 명령줄: 좋은 예시 `fixtures/good.html` | 0개, 종료 코드 0 (`npm test`) |
-| 명령줄: 공개 사이트 | https://booking.define404.com 검사 완료 |
+| 명령줄: 나쁜 예시 `fixtures/bad.html`, `fixtures/bad-layout.html` | 15개, 4개 발견, 종료 코드 1 (`npm test`) |
+| 명령줄: 좋은 예시 `fixtures/good.html`, `fixtures/good-tricky.html` | 둘 다 0개, 종료 코드 0 (`npm test`) |
+| 명령줄: 공개 사이트 (2026-12-20) | define404.com, vnsettle.com, dec27.dev 등 11곳. 앞의 3곳은 단어 중간 줄바꿈 0건이며 휴대폰 전체 화면 캡처와 대조해 일치. 다른 사이트에서 나온 줄바꿈은 캡처 일부를 열어 실제로 끊긴 것을 확인 |
 | 웹판 화면, 검사 요청, 리포트 신청, 동의 검사, 요청 제한 | wrangler dev + MOCK 모드에서 확인. 운영 주소에서 동의 없는 신청 400, 다른 출처 쓰기 403, 없는 주소 404 확인 |
 | 웹판 화면이 이 검사기를 통과하는지 | 통과 (100점), 1280px·390px 가로 넘침 0 |
 | 웹판 실제 검사 (Browser Rendering) | 운영 주소에서 https://contact.define404.com 검사 성공 (약 7초, 문제 0개) |
@@ -181,4 +205,4 @@ Browser Rendering의 무료 한도와 플랜 조건은 아직 확인하지 않�
 
 ## English
 
-hangul-type-lint finds places where Korean text renders awkwardly on a web page and suggests a one-line CSS fix for each. It opens the page at 1280px and 390px with Playwright and checks mid-word line breaks (missing `word-break: keep-all`), forced `<br>` in headlines, Korean web font loading (`font-display`, failed loads, font files over 300KB), Korean/Latin font pairing (verified with the Chrome DevTools Protocol), line length over ~45 Korean characters, tight letter-spacing, small body text on mobile, horizontal overflow and clipped Korean text at 390px. Each finding has a selector, sample text, a one-line reason, a one-line fix and a highlighted screenshot. The CLI writes `report.html` and exits with code 1 when high-severity issues are found, so it can run in CI. A free web version runs on Cloudflare Workers with Browser Rendering and D1; it was only tested locally in mock mode. MIT licensed.
+hangul-type-lint finds places where Korean text renders awkwardly on a web page and suggests a one-line CSS fix for each. It opens the page at 1280px and 390px with Playwright and checks mid-word line breaks (and latent `word-break: keep-all` omissions), forced `<br>` in headlines, Korean web font loading (`font-display`, failed loads, font files over 300KB), Korean/Latin font pairing (verified with the Chrome DevTools Protocol), line length over ~45 Korean characters, tight letter-spacing, small body text on mobile, horizontal overflow at both widths and clipped Korean text at 390px. Each finding has a selector, sample text, a one-line reason, a one-line fix and a highlighted screenshot. The CLI writes `report.html` and exits with code 1 when issues are found (`--fail-on high` to relax), so it can run in CI. `--json` prints machine-readable findings, and `skills/hangul-type-lint/SKILL.md` tells coding agents when to run it and how to fix what it reports. A free web version runs on Cloudflare Workers with Browser Rendering and D1; it was only tested locally in mock mode. MIT licensed.
